@@ -204,7 +204,7 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
             tags.append("rename_cosmetic" if cosmetic else "rename")
             reasons.append(f"CRM name '{survivor['name']}' differs from the website's '{location['name']}' ("
                            + ("same words, different spelling" if cosmetic else "outdated name") + ").")
-            summary.append(f"rename to {location['name']}")
+            summary.append(f"rename '{survivor['name']}' to '{location['name']}'")
         if sig["address"] and not sig["same_zip"]:
             update["billing_zip"] = location["zip"]
             tags.append("fix_zip")
