@@ -129,7 +129,7 @@ function diffTable(c) {
       for (const [k, v] of Object.entries(a.fields)) rows += `<tr><td>${FIELD[k] || k}</td><td class="old">${value(k, a.before[k])}</td><td class="new">${value(k, a.sent ? a.sent[k] : v)}</td></tr>`;
     }
   }
-  return `<table class="diff"><tr><th style="width:170px">Field</th><th>Current in CRM</th><th>After approval</th></tr>${rows}</table>`;
+  return `<table class="diff"><tr><th style="width:170px">Field</th><th style="width:36%">Current in CRM</th><th>After approval</th></tr>${rows}</table>`;
 }
 function signalChips(s) {
   if (!s || !Object.keys(s).length) return "";
@@ -179,7 +179,7 @@ function card(c, mode) {
   return `<div class="card"><div class="head"><h2>${esc(c.title)}</h2><span class="sub">${esc(c.subtitle)}</span>
       <span class="chip ${c.confidence}">${esc(c.confidence)} confidence</span> ${tags}</div>
     <div class="summary">${esc(c.summary)}</div>
-    ${c.evidence.sop ? `<div class="sop"><b>Billing SOP.</b> ${esc(c.evidence.sop)}</div>` : ""}
+    ${c.evidence.sop ? `<div class="sop">${esc(c.evidence.sop)}</div>` : ""}
     ${c.actions.length ? `<div class="section"><h3>Proposed CRM changes</h3>${diffTable(c)}</div>` : ""}
     <div class="section"><h3>Evidence</h3>${evidence(c)}</div>
     <div class="section"><h3>Why</h3><ul class="reasons">${c.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></div>${footer}</div>`;
