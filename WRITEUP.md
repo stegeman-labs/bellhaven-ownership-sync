@@ -1,6 +1,6 @@
 # Writeup (draft for the submission form)
 
-AJ: this is a draft in your voice. Edit anything that does not sound like you, and fill in the two blanks marked TODO before you paste it.
+AJ: this is a draft in your voice. Edit anything that does not sound like you before you paste it.
 
 ## Matching approach
 
@@ -26,7 +26,7 @@ The website is the source of truth for what Bellhaven owns today. The CRM is the
 - Kettering has three stale accounts under three different owners and nothing to tell them apart. I kept the Cedar Trail record because the About page names Cedar Trail as the most recent group to join. That is a tie-break, not proof, so the tool flags it low confidence and lets the reviewer pick a different record. Keeping one existing record beats creating a fourth.
 - Phone numbers differ a lot between the site and the CRM. The brief scoped the scrape to name, address and care offerings, so phone is used as evidence and never proposed as a change.
 - Ashtabula's CRM address is a PO Box. That is a valid billing address, so I matched on name, phone and administrator and left it.
-- Four names differ only in spelling. I approved those renames so the CRM carries the operator's own spelling. TODO AJ: confirm this is what you did.
+- Four names differ only in spelling. I approved three of them so the CRM carries the operator's own wording (for example "Rehab and Nursing" became "Rehabilitation & Nursing"). I rejected the fourth, The Arbors at Bellhaven - Dayton, because the only difference is a leading "The" and a dash. It is the one item in the queue I rejected, and it has not been proposed again since.
 
 **Safe re-runs.** A proposal's identity is a hash of what it would change, never the run or the date. Rejected items stay rejected. Applied items do not come back because the matcher reads the CRM's current state first. If someone reverts an applied change, it is reopened. A short scrape cannot turn into removals: a page that fails to parse stops the run, the directory's own count has to match what was found, and a drop of more than 10 percent stops the run. A smaller drop goes through but every removal is marked low confidence and names what went missing.
 
