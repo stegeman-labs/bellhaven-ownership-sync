@@ -48,4 +48,4 @@ How I checked its work:
 5. **Daily change digest.** The tool already stores every location with the first and last run it was seen in. A short daily summary of what changed on the website (new, removed, renamed, address or care change) would give sales ops something to read each morning.
 6. **Undo.** Every write is logged with the before values. Generate the reverse writes as a new proposal that also needs approval, so a wrong approval can be backed out cleanly.
 7. **Shared queue and alerts.** Move the queue from SQLite to Postgres so the scheduled job and several reviewers share it, and post a daily summary to Slack with the new items and anything low confidence.
-8. **Auto-approve the boring ones.** After enough reviewed history, let high confidence cosmetic fixes apply on their own and keep people on parent changes, CHOW and anything ambiguous.
+8. **Auto-approve the proven high confidence changes.** After enough reviewed history, let high confidence cosmetic fixes apply on their own and keep people on parent changes, CHOW and anything ambiguous.
