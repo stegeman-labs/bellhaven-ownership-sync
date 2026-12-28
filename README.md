@@ -4,7 +4,7 @@ Keeps the CRM's facility-to-parent links in step with an operator's website.
 
 Every day it scrapes the operator's community list, matches each community to CRM accounts, and queues a proposal for anything that is wrong: an outdated name, the wrong parent, a missing account, a duplicate, or an account the operator no longer lists. A person reviews each proposal with its evidence in a small local app. Only approved proposals write to the CRM.
 
-Built for the Clipboard Health analyst exercise (fictional operator: Bellhaven Senior Living).
+Built for the Clipboard Health analyst exercise (fictional operator: Bellhaven Senior Living). The matching approach, how AI tools were used, and what comes next are in [WRITEUP.md](WRITEUP.md).
 
 ## Run it
 
@@ -116,7 +116,8 @@ Each approved change adds a row to `ownership_history`: account, event, former a
 ## Daily schedule
 
 - `ops/crontab.txt`: the cron entry (and the Windows Task Scheduler equivalent).
-- `.github/workflows/daily-sync.yml`: the same job as a GitHub Actions workflow, with the queue restored and saved around the run.
+- `.github/workflows/daily-sync.yml`: the same job as a GitHub Actions workflow, with the queue restored and saved around the run. It is switched off in this repository because it needs a `CRM_TOKEN` secret; add the secret and enable the workflow to turn it on.
+- `.github/workflows/tests.yml`: runs the offline tests on every push.
 
 The scheduled job only builds the queue. Review happens whenever a person opens the app.
 

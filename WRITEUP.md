@@ -1,6 +1,4 @@
-# Writeup (draft for the submission form)
-
-AJ: this is a draft in your voice. Edit anything that does not sound like you before you paste it.
+# Writeup
 
 ## Matching approach
 
@@ -36,7 +34,7 @@ I built this with Claude Code. I gave it the brief, pointed it at the site and t
 
 How I checked its work:
 
-- The matcher is a pure function, so it is tested offline against a snapshot of the sandbox. There are 28 tests.
+- The matcher is a pure function, so it is tested offline against a snapshot of the sandbox. There are 29 tests.
 - One test approves every proposal against a fake CRM, runs the pipeline again, and asserts there is nothing left to propose, that all 35 locations have exactly one clean match, and that no account with revenue and open AR changed in any field except the CHOW link.
 - The pipeline's CRM client is read only. The only code that writes runs from the Approve button, and I reviewed every card myself before approving.
 - No LLM runs inside the pipeline. The rules are deterministic, so the same inputs always give the same proposals and every decision can be explained.
