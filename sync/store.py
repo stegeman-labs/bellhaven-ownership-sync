@@ -38,6 +38,10 @@ def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
+def _any_written(actions_json):
+    return any(action.get("done") for action in json.loads(actions_json or "[]"))
+
+
 def fingerprint(case):
     core = [case["case_key"]] + [
         [a["op"], a.get("account_id") or a.get("ref"),
@@ -80,6 +84,11 @@ class Store:
                     "ON CONFLICT(slug) DO UPDATE SET json=excluded.json, last_seen_run=excluded.last_seen_run",
                     (location["slug"], json.dumps(location), run_id, run_id))
 
+    def missing_locations(self, run_id, current_slugs):
+        """Names of locations that were on the website in run `run_id` and are not in today's scrape."""
+        rows = self.db.execute("SELECT slug, json FROM locations WHERE last_seen_run=?", (run_id,)).fetchall()
+        return sorted(json.loads(r["json"])["name"] for r in rows if r["slug"] not in current_slugs)
+
     # ------------------------------------------------------- proposals ----
     def sync_cases(self, run_id, cases):
         """Fold this run's findings into the queue. Returns counts for the run log."""
@@ -93,7 +102,7 @@ class Store:
                 seen.add(fp)
                 fresh = (case["title"], case["subtitle"], json.dumps(case["tags"]), case["confidence"], case["summary"],
                          json.dumps(case["reasons"]), json.dumps(case["evidence"]), json.dumps(case["actions"]), run_id)
-                row = self.db.execute("SELECT id, status, decided_at FROM proposals WHERE fingerprint=?", (fp,)).fetchone()
+                row = self.db.execute("SELECT id, status, decided_at, actions_json FROM proposals WHERE fingerprint=?", (fp,)).fetchone()
                 if row is None:
                     self.db.execute(
                         "INSERT INTO proposals (title, subtitle, tags_json, confidence, summary, reasons_json, evidence_json, "
@@ -113,12 +122,22 @@ class Store:
                         "decided_at=NULL WHERE id=?",
                         (json.dumps(case["reasons"]), json.dumps(case["evidence"]), json.dumps(case["actions"]), run_id, row["id"]))
                     stats["reopened"] += 1
-                else:  # rejected or failed: a decision exists, do not ask again
+                elif row["status"] == "failed" and not _any_written(row["actions_json"]):
+                    # A failed write is not a decision. Nothing landed, so rebuild the plan from today's data and ask again.
+                    self.db.execute(
+                        "UPDATE proposals SET title=?, subtitle=?, tags_json=?, confidence=?, summary=?, reasons_json=?, "
+                        "evidence_json=?, actions_json=?, last_seen_run=?, status='pending', decided_at=NULL WHERE id=?", fresh + (row["id"],))
+                    stats["still_pending"] += 1
+                elif row["status"] == "failed":
+                    # Partly written: keep the saved progress so Retry finishes the remaining steps.
+                    self.db.execute("UPDATE proposals SET last_seen_run=? WHERE id=?", (run_id, row["id"]))
+                    stats["still_pending"] += 1
+                else:  # rejected: a person decided, do not ask again
                     self.db.execute("UPDATE proposals SET last_seen_run=? WHERE id=?", (run_id, row["id"]))
                     stats["already_decided"] += 1
             # Pending proposals the data no longer supports (CRM or website changed underneath them).
-            for row in self.db.execute("SELECT id, fingerprint FROM proposals WHERE status='pending'").fetchall():
-                if row["fingerprint"] not in seen:
+            for row in self.db.execute("SELECT id, fingerprint, status, actions_json FROM proposals WHERE status IN ('pending', 'failed')").fetchall():
+                if row["fingerprint"] not in seen and not (row["status"] == "failed" and _any_written(row["actions_json"])):
                     self.db.execute("UPDATE proposals SET status='superseded', error='No longer supported by current data' WHERE id=?", (row["id"],))
                     stats["superseded"] += 1
         return stats

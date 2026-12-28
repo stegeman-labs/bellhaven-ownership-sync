@@ -77,7 +77,7 @@ One function decides it (`is_billing_locked` in `matcher.py`): lifetime revenue 
 
 - **Locked:** the existing account is not touched. A new account is created under the correct parent and the old account's `chow_current_account` is set to the new account's id. That is the only field written on the old account.
 - **Not locked:** the existing account is re-parented directly.
-- **Sold away from the operator and locked** (Sandusky): the new owner's account already exists in the CRM, so nothing is created. The old account gets the CHOW link to it.
+- **Sold away from the operator and locked** (Sandusky): the new owner's account already exists in the CRM, so nothing is created. The old account gets the CHOW link to it. This is an interpretation: the SOP as written says to create a new account, but creating one here would add a duplicate of the account the new owner already has.
 
 The check runs twice: when the proposal is built, and again against live data at the moment of approval. If AR shows up in between, the write is refused.
 
@@ -96,8 +96,18 @@ The check runs twice: when the proposal is built, and again against live data at
 - An applied change that someone later reverts in the CRM is reopened, with a line saying so.
 - A pending proposal the data no longer supports is marked superseded.
 - A multi-step proposal (create, then link) saves progress after each step and looks for an existing account before creating, so a retry cannot create twice.
-- A run that scrapes far fewer locations than the last good run stops before proposing removals.
+- A failed write is not a decision. If nothing landed, the next run rebuilds the proposal from current data and asks again. If part of it landed, the saved progress is kept so Retry finishes the remaining steps.
 - A lock file prevents two runs at once.
+
+### A short scrape must not look like a sale
+
+If the scraper misses locations, their healthy accounts would look like "no longer on the website". Three layers guard that:
+
+1. Any page that fails to load or parse stops the run.
+2. The directory's own "N communities listed" must equal the number found, or the run stops.
+3. A scrape below 90 percent of the last good run stops the run.
+
+A smaller drop can be a real sale, so it goes through, but the run names the locations that went missing and every removal proposal in that run is marked low confidence with a caution line. If they are still missing the next day, the caution drops away.
 
 ### Ownership history
 
@@ -110,6 +120,8 @@ Each approved change adds a row to `ownership_history`: account, event, former a
 
 The scheduled job only builds the queue. Review happens whenever a person opens the app.
 
+The job and the review app must share one queue database. Cron on the machine that runs the app is the real schedule here. The Actions workflow keeps its own copy of the queue in a cache, so it would not see rejections made in a local app; treat it as the hosted variant, to be pointed at a shared database (Postgres) together with a hosted review app.
+
 ## Tests
 
 `tests/test_sync.py` runs offline against `tests/fixtures`, a snapshot of the sandbox's untouched starting state, and a fake CRM. The end-to-end test approves every proposal and then asserts that a second run finds nothing to propose, that every website location has exactly one clean match, and that no billing-locked account changed in any field other than the CHOW link.
@@ -119,5 +131,5 @@ The scheduled job only builds the queue. Review happens whenever a person opens 
 - **Phone is evidence, not a correction.** The brief scopes the scrape to name, address and care offerings, so a different phone number is never proposed as a change.
 - **A PO Box is left alone.** It is a valid billing address. `REPLACE_PO_BOX` in `config.py` flips that.
 - **Cosmetic renames are proposed, not auto-applied.** The reviewer decides whether the CRM should carry the website's exact spelling.
-- **Kettering is a real judgment call.** Three stale accounts, three different owners, no phone, contact or billing signal to separate them. The tool proposes keeping the Cedar Trail record, because the website's About page names Cedar Trail as the most recent acquisition, flags it low confidence, and lets the reviewer choose.
+- **Kettering is a real judgment call.** Three stale accounts, three different owners, no phone, contact or billing signal to separate them. The tool proposes keeping the Cedar Trail record, because the website's About page names Cedar Trail as the most recent group to join. That is a tie-break, not evidence about Kettering itself, so the case is flagged low confidence and the reviewer can choose.
 - **Two facilities sharing one address** (for example a nursing unit and assisted living on one campus) would be treated as one. Not present in this data; care type would be the next signal to add.

@@ -53,9 +53,14 @@ STREET_FUZZ = 0.9       # typo tolerance on the street text once the house numbe
 # physical street from the website. Flip to True to propose that change.
 REPLACE_PO_BOX = False
 
-# Daily-run safety: refuse to propose "no longer on the website" if the scrape
-# returns far fewer locations than the last good run (site outage, markup change).
-MIN_SCRAPE_RATIO = 0.8
+# Daily-run safety. Three layers, because a short scrape would otherwise turn
+# into "this account left the operator" proposals for healthy accounts:
+#   1. any page that fails to load or parse stops the run (scraper.py)
+#   2. the directory's own "N communities listed" must equal what was found
+#   3. a scrape below this share of the last good run stops the run
+# A smaller drop can be a real sale, so it is allowed through, but every
+# removal proposal is then marked low confidence and names what went missing.
+MIN_SCRAPE_RATIO = 0.9
 
 SCRAPE_DELAY_SECONDS = 0.05
 HTTP_TIMEOUT = 20

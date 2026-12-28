@@ -65,6 +65,8 @@ def apply_proposal(store, proposal_id, note="", survivor_id=None, crm=None):
                     raise StaleProposal(f"{live['name']} changed in the CRM since this was proposed: {drift}")
                 if "parent_id" in fields and live.get("parent_id") != fields["parent_id"] and is_billing_locked(live):
                     raise StaleProposal(f"{live['name']} now has revenue and open AR; billing SOP blocks the parent change")
+                if "duplicate_of_account" in fields and not live.get("duplicate_of_account") and is_billing_locked(live):
+                    raise StaleProposal(f"{live['name']} now has revenue and open AR; billing needs it preserved, not retired as a duplicate")
                 changes = {k: v for k, v in fields.items() if (live.get(k) or "") != (v or "")}
                 if set(changes) - {"note"}:
                     crm.update_account(action["account_id"], changes)

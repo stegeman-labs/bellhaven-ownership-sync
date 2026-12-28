@@ -59,7 +59,18 @@ def run(dry_run=False, fixtures=None, store=None, log=print):
             if previous and len(locations) < previous["locations"] * config.MIN_SCRAPE_RATIO:
                 raise ScrapeError(f"scrape returned {len(locations)} locations, last good run had {previous['locations']}; "
                                   "refusing to propose removals from a partial scrape")
+            if not locations or not accounts:
+                raise ScrapeError("zero locations or zero accounts")
             cases = build_cases(locations, accounts, contacts, today)
+            missing = store.missing_locations(previous["id"], {l["slug"] for l in locations}) if previous else []
+            if missing:
+                names = ", ".join(missing)
+                warnings.append(f"missing from the website since the last good run: {names}")
+                for case in cases:
+                    if "off_site" in case["tags"]:
+                        case["confidence"] = "low"
+                        case["reasons"].insert(0, f"CAUTION: {len(missing)} location(s) listed in the last good run are missing today "
+                                                  f"({names}). Open the website and confirm before approving any removal.")
         except Exception as error:
             if run_id:
                 store.finish_run(run_id, "failed", error=str(error))
@@ -82,6 +93,4 @@ def run(dry_run=False, fixtures=None, store=None, log=print):
         log(f"review queue: {stats['new']} new | {stats['still_pending']} still pending | "
             f"{stats['already_decided']} already decided (not re-proposed) | {stats['reopened']} reopened | "
             f"{stats['superseded']} superseded")
-        if not locations or not accounts:
-            raise ScrapeError("zero locations or zero accounts: treat as a failed run")
-        return {"run_id": run_id, "stats": stats, "cases": cases}
+        return {"run_id": run_id, "stats": stats, "cases": cases, "warnings": warnings}

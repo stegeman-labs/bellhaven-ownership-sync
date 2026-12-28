@@ -3,14 +3,16 @@
 """
 import copy
 import json
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
-from sync import config
+from sync import config, pipeline
 from sync.apply import StaleProposal, apply_proposal, reject_proposal
 from sync.matcher import build_cases, is_billing_locked, same_address
 from sync.normalize import house_number, is_po_box, name_similarity, phone_key, street_key
-from sync.scraper import parse_detail, scrape
+from sync.scraper import ScrapeError, parse_detail, scrape
 from sync.store import Store, fingerprint
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -111,6 +113,11 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual([l["slug"] for l in locations], ["a", "b", "hidden-one"])
         self.assertTrue(any("not in the directory" in w for w in warnings))
 
+    def test_directory_count_mismatch_stops_the_run(self):
+        pages = {"/": "", "/about": "", "/communities": '3 communities listed <a href="/communities/a">A</a>'}
+        with self.assertRaises(ScrapeError):
+            scrape(fetch=lambda path: pages.get(path, self.DETAIL), delay=0)
+
 
 class MatcherTests(unittest.TestCase):
     @classmethod
@@ -158,6 +165,16 @@ class MatcherTests(unittest.TestCase):
         self.assertEqual(set(sandusky["tags"]), {"off_site", "chow_link"})
         self.assertEqual(list(sandusky["actions"][0]["fields"]), ["chow_current_account"])  # no create: successor exists
         self.assertEqual(set(self.cases["Bellhaven of Coldwater"]["tags"]), {"off_site", "needs_review"})
+
+    def test_every_rename_keeps_the_old_name_in_the_note(self):
+        for title, old in (("Bellhaven at Sycamore Ridge", "Bellhaven of Sycamore Ridge"),   # cosmetic
+                           ("Bellhaven of Chesterton", "Chesterton Senior Commons")):       # outdated
+            note = self.cases[title]["actions"][0]["fields"]["note"]
+            self.assertIn(f"renamed from '{old}'", note)
+
+    def test_kettering_reason_is_worded_as_a_tie_break(self):
+        text = " ".join(self.cases["Bellhaven of Kettering"]["reasons"])
+        self.assertIn("Tie-break only", text)
 
     def test_sop_predicate(self):
         self.assertTrue(is_billing_locked({"lifetime_revenue": 1, "outstanding_ar": 1}))
@@ -223,6 +240,28 @@ class EndToEndTests(unittest.TestCase):
             apply_proposal(self.store, lima["id"], crm=self.crm)
         self.assertEqual(self.crm.writes, [])
 
+    def test_duplicate_that_became_billing_locked_is_not_retired(self):
+        self.run_pipeline()
+        owosso = next(p for p in self.pending() if p["title"] == "Bellhaven of Owosso")
+        loser = owosso["actions"][0]["account_id"]
+        self.crm.accounts[loser].update(lifetime_revenue=5000, outstanding_ar=250)
+        with self.assertRaises(StaleProposal):
+            apply_proposal(self.store, owosso["id"], crm=self.crm)
+        self.assertEqual(self.crm.writes, [])
+
+    def test_failed_write_is_not_a_decision(self):
+        self.run_pipeline()
+        untouched, partial = self.pending()[0], next(p for p in self.pending() if p["title"] == "Bellhaven of Tiffin")
+        self.store.decide(untouched["id"], "failed", error="HTTP 503")       # nothing was written
+        partial["actions"][0].update(done=True, result_id="001NEWX")         # create landed, link did not
+        self.store.save_progress(partial["id"], partial["actions"])
+        self.store.decide(partial["id"], "failed", error="HTTP 503")
+        stats = self.run_pipeline()
+        self.assertEqual(stats["already_decided"], 0)
+        self.assertEqual(self.store.get_proposal(untouched["id"])["status"], "pending")   # rebuilt and asked again
+        kept = self.store.get_proposal(partial["id"])
+        self.assertEqual((kept["status"], kept["actions"][0]["done"]), ("failed", True))  # progress kept for Retry
+
     def test_interrupted_chow_does_not_create_twice(self):
         self.run_pipeline()
         tiffin = next(p for p in self.pending() if p["title"] == "Bellhaven of Tiffin")
@@ -250,6 +289,44 @@ class EndToEndTests(unittest.TestCase):
         a = build_cases(self.locations, self.crm.list_accounts(), self.crm.list_contacts(), "2026-12-28")
         b = build_cases(self.locations, self.crm.list_accounts(), self.crm.list_contacts(), "2027-01-15")
         self.assertEqual([fingerprint(c) for c in a], [fingerprint(c) for c in b])
+
+
+class ScrapeGuardTests(unittest.TestCase):
+    """The daily run must not turn a short scrape into 'this account left the operator'."""
+
+    def setUp(self):
+        self.tmp, self.real_db = Path(tempfile.mkdtemp()), config.DB_PATH
+        config.DB_PATH = self.tmp / "sync.db"   # keeps the run lock out of the real data folder
+        self.store = Store(":memory:")
+        pipeline.run(fixtures=FIXTURES, store=self.store, log=lambda *_: None)
+
+    def tearDown(self):
+        config.DB_PATH = self.real_db
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def fixtures_without(self, names=(), keep=None):
+        folder = self.tmp / f"case{len(list(self.tmp.iterdir()))}"
+        folder.mkdir()
+        for name in ("accounts.json", "contacts.json"):
+            shutil.copy(FIXTURES / name, folder / name)
+        locations = [l for l in load("locations") if l["name"] not in names][:keep]
+        (folder / "locations.json").write_text(json.dumps(locations), encoding="utf-8")
+        return folder
+
+    def test_small_drop_is_allowed_but_flagged(self):
+        gone = ("Bellhaven of Marion", "Bellhaven of Saline")
+        result = pipeline.run(fixtures=self.fixtures_without(gone), store=self.store, log=lambda *_: None)
+        off_site = [c for c in result["cases"] if "off_site" in c["tags"]]
+        self.assertEqual(len(off_site), 5)  # the 3 real ones plus the 2 that vanished
+        self.assertTrue(all(c["confidence"] == "low" and c["reasons"][0].startswith("CAUTION") for c in off_site))
+        self.assertTrue(any("Bellhaven of Marion" in w for w in result["warnings"]))
+
+    def test_large_drop_stops_before_proposing(self):
+        before = len(self.store.list_proposals())
+        with self.assertRaises(ScrapeError):
+            pipeline.run(fixtures=self.fixtures_without(keep=30), store=self.store, log=lambda *_: None)
+        self.assertEqual(len(self.store.list_proposals()), before)
+        self.assertEqual(self.store.snapshot()["last_run"]["status"], "failed")
 
 
 if __name__ == "__main__":

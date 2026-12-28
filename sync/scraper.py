@@ -149,7 +149,7 @@ def scrape(fetch=_fetch, delay=None):
         raise ScrapeError("no community links found on the website")
     in_directory = sum(1 for sources in found.values() if "directory" in sources)
     if listed_count is not None and listed_count != in_directory:
-        warnings.append(f"directory says {listed_count} communities listed but {in_directory} were found")
+        raise ScrapeError(f"directory says {listed_count} communities listed but {in_directory} were found; partial scrape")
 
     locations = []
     for slug, sources in found.items():

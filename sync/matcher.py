@@ -164,8 +164,10 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
         reasons.append(
             f"LOW CONFIDENCE: {len(tied)} accounts at this address are equally plausible ({'; '.join(tied)}). "
             + ("Reviewer chose which record to keep." if forced_id else
-               (f"Keeping the {hint} record because {hint} is the most recent prior owner per the website's About page. "
-                if hint in config.PREDECESSOR_YEAR else "Kept record chosen by a stable tie-break. ")
+               (f"No data separates them. Tie-break only: the {hint} record is kept because the website's About page names "
+                f"{hint} as the most recent group to join ({config.PREDECESSOR_YEAR[hint]}). The page does not say this "
+                "facility was one of them. "
+                if hint in config.PREDECESSOR_YEAR else "No data separates them. Kept record chosen by a stable tie-break. ")
                + "Pick a different record to keep before approving if you know better."))
         case["evidence"]["survivor_options"] = [a["account_id"] for a, _ in ranked]
 
@@ -227,9 +229,9 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
             tags.append("reactivate")
             reasons.append(f"Status is {survivor['status']} but the community is live on the website.")
             summary.append("set Active")
-        if "parent_id" in update or "rename" in tags:
+        if "parent_id" in update or "name" in update:
             changes = []
-            if "rename" in tags:
+            if "name" in update:  # every rename, cosmetic or not, keeps the old spelling searchable
                 changes.append(f"renamed from '{survivor['name']}'")
             if "parent_id" in update:
                 changes.append(f"moved from {parent_label(survivor)} to {target_name}")
