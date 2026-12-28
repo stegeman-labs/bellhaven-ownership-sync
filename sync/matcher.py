@@ -110,6 +110,11 @@ def _money(value):
     return f"${value or 0:,.0f}"
 
 
+def _list(items):
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def _core_rank(account, signals):
     """What makes one copy the record to keep. Order matters, most decisive first."""
     return (signals["parent_ok"], signals["phone"], signals["admin"],
@@ -136,6 +141,13 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
             reasons.append(f"Considered and rejected: {miss['account']['name']} ({miss['account']['parent']}), {miss['why']}.")
         case["confidence"] = "medium" if near_misses else "high"
         case["summary"] = f"Create a new account under {target_name}."
+        proof = f"No CRM account under any company is at {location['street']}, {location['city']}."
+        if near_misses:
+            miss = near_misses[0]
+            proof += (f" '{miss['account']['name']}' ({miss['account']['parent']}) looks similar but is a different "
+                      f"facility: {miss['why']}.")
+        case["evidence"]["brief"] = {
+            "today": f"The {target_name} website lists this community, but the CRM has no account for it.", "proof": proof}
         return case
 
     # ---- pick the record to keep
@@ -150,6 +162,14 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
     survivor, sig = ranked[0]
     current_ref = survivor["account_id"]  # id of the facility's live account after the plan runs
     summary = []
+    # Plain-language lines for the top of the card: what is wrong today, and the facts that prove the fix.
+    today_lines, proof_lines = [], []
+    same = [label for label, hit in (("street address", sig["address"]), ("phone number", sig["phone"]),
+            (f"administrator ({location['administrator']})", sig["admin"])) if hit]
+    if sig["address"]:
+        proof_lines.append(f"Same {_list(same)} as the CRM account '{survivor['name']}'.")
+    else:
+        proof_lines.append(f"Same name, {_list(same)} as the CRM account. The CRM street is a billing PO Box, which is left as is.")
 
     matched_on = [label for label, hit in (("street address", sig["address"]), ("phone", sig["phone"]),
                   ("administrator is a CRM contact", sig["admin"]), ("name", sig["name_sim"] >= config.NAME_SAME),
@@ -170,6 +190,10 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
                 if hint in config.PREDECESSOR_YEAR else "No data separates them. Kept record chosen by a stable tie-break. ")
                + "Pick a different record to keep before approving if you know better."))
         case["evidence"]["survivor_options"] = [a["account_id"] for a, _ in ranked]
+        today_lines.append(f"The CRM has {len(ranked)} old accounts for this one building ({_list(a['name'] for a, _ in ranked)}), "
+                           f"and none is under {target_name}.")
+        proof_lines[:] = [f"All {len(ranked)} are at {location['street']}. Nothing in the data says which one is best to keep, "
+                          "so the pick is a tie-break. Check it before approving."]
 
     update = {}
     wrong_parent = survivor["parent_id"] != target_id
@@ -189,6 +213,10 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
         reasons.append(case["evidence"]["sop"])
         summary.append(f"CHOW: keep {survivor['name']} untouched under {parent_label(survivor)}, create a new account "
                        f"under {target_name}, link old to new")
+        today_lines.append(f"The CRM has this facility under {parent_label(survivor)}, but {target_name} lists it on its website.")
+        proof_lines.append(f"It has {_money(survivor['lifetime_revenue'])} in lifetime revenue and "
+                           f"{_money(survivor['outstanding_ar'])} in open AR, so the billing SOP says the old account stays "
+                           f"untouched. A new {target_name} account is created and the old one is linked to it.")
     else:
         if wrong_parent:
             update["parent_id"] = target_id
@@ -198,6 +226,11 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
                 f"revenue {_money(survivor['lifetime_revenue'])}, outstanding AR {_money(survivor['outstanding_ar'])}, "
                 "so it is not billing-locked and is re-parented directly.")
             summary.append(f"move from {parent_label(survivor)} to {target_name}")
+            if not ambiguous:
+                where = "with no parent company" if not survivor["parent_id"] else f"under {parent_label(survivor)}"
+                today_lines.append(f"The CRM has this facility {where}, but {target_name} lists it on its website.")
+            proof_lines.append(f"Open AR is {_money(survivor['outstanding_ar'])}, so the billing SOP allows moving the "
+                               "existing account directly.")
         if survivor["name"] != location["name"]:
             update["name"] = location["name"]
             cosmetic = sig["name_sim"] >= config.NAME_SAME
@@ -205,11 +238,17 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
             reasons.append(f"CRM name '{survivor['name']}' differs from the website's '{location['name']}' ("
                            + ("same words, different spelling" if cosmetic else "outdated name") + ").")
             summary.append(f"rename '{survivor['name']}' to '{location['name']}'")
+            if not ambiguous:
+                today_lines.append((f"The CRM spells the name '{survivor['name']}'. The website spells it '{location['name']}'."
+                                    if cosmetic else
+                                    f"The CRM still uses an old name, '{survivor['name']}'. The website calls it '{location['name']}'."))
         if sig["address"] and not sig["same_zip"]:
             update["billing_zip"] = location["zip"]
             tags.append("fix_zip")
             reasons.append(f"Zip {survivor['billing_zip']} differs from the website's {location['zip']}; street and city agree.")
             summary.append(f"fix zip to {location['zip']}")
+            today_lines.append(f"The CRM has zip code {survivor['billing_zip']}. The website has {location['zip']}.")
+            proof_lines.append("Street and city match, so the zip is a typo.")
         if sig["address"] and not sig["same_city"]:
             update["billing_city"] = location["city"]
             tags.append("fix_city")
@@ -224,11 +263,13 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
             tags.append("fix_care_type")
             reasons.append(f"Care type '{survivor['care_type']}' is not among the website's offerings ({', '.join(location['care_offerings'])}).")
             summary.append(f"care type to {care[0]}")
+            today_lines.append(f"The CRM care type is '{survivor['care_type']}'. The website offers {_list(location['care_offerings'])}.")
         if survivor["status"] != "Active":
             update["status"] = "Active"
             tags.append("reactivate")
             reasons.append(f"Status is {survivor['status']} but the community is live on the website.")
             summary.append("set Active")
+            today_lines.append(f"The CRM marks it {survivor['status']}, but it is live on the website.")
         if "parent_id" in update or "name" in update:
             changes = []
             if "name" in update:  # every rename, cosmetic or not, keeps the old spelling searchable
@@ -263,6 +304,17 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
     if duplicates:
         tags.append("duplicate")
         summary.append(f"mark {duplicates} duplicate{'s' if duplicates > 1 else ''} Inactive")
+        if not ambiguous:
+            today_lines.append(f"The CRM has {len(ranked)} accounts for this one building.")
+            edge = [text for text, hit in ((f"is already under {target_name}", sig["parent_ok"]),
+                    ("has the website's phone number", sig["phone"]), ("lists the website's administrator", sig["admin"])) if hit]
+            others = [a["name"] for a, _ in ranked[1:]]
+            one = len(others) == 1
+            who = (("The other record" if one else "The other records") + " with the same name"
+                   if all(n == survivor["name"] for n in others) else _list(f"'{n}'" for n in others))
+            proof_lines.append(f"'{survivor['name']}' is kept because it {_list(edge) if edge else 'ranks highest'}. "
+                               f"{who} {'is' if one else 'are'} at the same address and {'is' if one else 'are'} retired as "
+                               f"{'a duplicate' if one else 'duplicates'}.")
 
     corroboration = sum([sig["name_sim"] >= config.NAME_SAME, sig["phone"], sig["admin"], sig["parent_ok"]])
     if ambiguous:
@@ -275,6 +327,8 @@ def _plan_location(location, candidates, near_misses, ctx, forced_id=None):
         tags.append("match")
     text = "; ".join(summary) if summary else f"Confident match to {survivor['name']}. No change needed."
     case["summary"] = text[0].upper() + text[1:] + ("" if text.endswith(".") else ".")
+    case["evidence"]["brief"] = {"today": " ".join(today_lines) or "The CRM already matches the website.",
+                                 "proof": " ".join(proof_lines)}
     return case
 
 
@@ -304,6 +358,9 @@ def _plan_off_site(account, facilities, resolved, ctx):
                 f"owner's account already exists, so no account is created; chow_current_account points to it.")
             case["reasons"].append(case["evidence"]["sop"])
             case["summary"] = f"CHOW-link to {successor['name']} ({parent_label(successor)}). Old account preserved for billing."
+            proof = (f"It has {_money(account['lifetime_revenue'])} in lifetime revenue and {_money(account['outstanding_ar'])} in "
+                     "open AR, so the billing SOP says this account stays untouched. It is linked to the new owner's existing "
+                     "account, and no new account is created.")
         else:
             note = _with_note(account, f"Ownership sync {today}: no longer on the {target_name} website; the facility's "
                                        f"current account is under {parent_label(successor)}. See duplicate_of_account.")
@@ -311,7 +368,12 @@ def _plan_off_site(account, facilities, resolved, ctx):
             case["tags"].append("duplicate")
             case["reasons"].append("No revenue with open AR, so the stale copy is retired in favor of the current owner's account.")
             case["summary"] = f"Mark Inactive as a duplicate of {successor['name']} ({parent_label(successor)})."
+            proof = "It has no open AR, so the stale copy is retired in favor of the new owner's account."
         case["confidence"] = "high" if len(successors) == 1 else "low"
+        case["evidence"]["brief"] = {
+            "today": (f"The CRM has this facility under {target_name}, but the {target_name} website no longer lists it. "
+                      f"{parent_label(successor)} has an account at the same address ('{successor['name']}'), which points to a sale."),
+            "proof": proof}
     else:
         note = _with_note(account, f"Ownership sync {today}: not listed on the {target_name} website. Sold or closed is "
                                    "unknown, so confirm ownership before corporate outreach.")
@@ -321,6 +383,10 @@ def _plan_off_site(account, facilities, resolved, ctx):
                                "The parent link is kept and the account is flagged for a person to confirm.")
         case["summary"] = "Set status to Needs Review with a note. Parent unchanged until the new owner is known."
         case["confidence"] = "medium"
+        case["evidence"]["brief"] = {
+            "today": f"The CRM has this facility under {target_name}, but the {target_name} website no longer lists it.",
+            "proof": ("No other company has an account at this address in the CRM, so whether it was sold or closed is "
+                      "unknown. It is flagged for a person to confirm, and nothing else changes.")}
     return case
 
 

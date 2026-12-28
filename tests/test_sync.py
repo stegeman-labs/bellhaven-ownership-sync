@@ -176,6 +176,14 @@ class MatcherTests(unittest.TestCase):
         text = " ".join(self.cases["Bellhaven of Kettering"]["reasons"])
         self.assertIn("Tie-break only", text)
 
+    def test_every_card_has_a_plain_language_brief(self):
+        for case in self.cases.values():
+            brief = case["evidence"]["brief"]
+            self.assertTrue(brief["today"] and brief["proof"], case["title"])
+        chesterton = self.cases["Bellhaven of Chesterton"]["evidence"]["brief"]
+        self.assertIn("'Chesterton Senior Commons'", chesterton["today"])
+        self.assertIn("administrator (Karen Reyes)", chesterton["proof"])
+
     def test_sop_predicate(self):
         self.assertTrue(is_billing_locked({"lifetime_revenue": 1, "outstanding_ar": 1}))
         self.assertFalse(is_billing_locked({"lifetime_revenue": 47000, "outstanding_ar": 0}))
