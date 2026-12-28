@@ -1,0 +1,10 @@
+# Ownership sync: daily at 06:15 UTC, before the sales day starts.
+# The run only reads the website and the CRM and updates the local review queue.
+# CRM writes happen later, one at a time, when a reviewer approves in the app.
+# Exit code is non-zero on any failed or partial scrape, so alert on failure
+# (cron MAILTO, or wrap with your monitor's ping URL).
+MAILTO=ops@example.com
+15 6 * * * cd /opt/bellhaven-ownership-sync && /usr/bin/python3 -m sync run >> data/sync.log 2>&1
+
+# Windows equivalent (Task Scheduler), same command:
+# schtasks /Create /SC DAILY /ST 06:15 /TN "Ownership Sync" /TR "cmd /c cd /d C:\path\to\bellhaven-ownership-sync && python -m sync run >> data\sync.log 2>&1"

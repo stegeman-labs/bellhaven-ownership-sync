@@ -1,0 +1,64 @@
+name: Daily ownership sync
+
+on:
+  schedule:
+    - cron: "15 6 * * *"   # 06:15 UTC. GitHub may start scheduled jobs late; the run does not depend on the time.
+  workflow_dispatch: {}
+
+# Never two runs at once. A late run and a manual run cannot double-insert.
+concurrency:
+  group: ownership-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # No install step: the project uses the Python standard library only.
+      - name: Tests (offline, against fixtures)
+        run: python -m unittest discover -s tests
+
+      # The review queue and every decision live in data/sync.db.
+      # Restore the latest copy so decided items are not proposed again.
+      - name: Restore queue state
+        uses: actions/cache/restore@v4
+        with:
+          path: data/sync.db
+          key: sync-db-${{ github.run_id }}
+          restore-keys: sync-db-
+
+      - name: Run pipeline (reads only, no CRM writes)
+        env:
+          CRM_TOKEN: ${{ secrets.CRM_TOKEN }}
+        run: python -m sync run
+
+      - name: Save queue state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/sync.db
+          key: sync-db-${{ github.run_id }}
+
+      - name: Keep a copy of the queue for audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-db-${{ github.run_id }}
+          path: data/sync.db
+          retention-days: 30
+
+# Note on state: a cache is fine for this exercise but is not durable storage.
+# In production the queue would be a small Postgres database (or objects in the
+# CRM itself) shared by this job and the review app. Even if the queue were
+# lost, applied changes would not be proposed again, because the matcher reads
+# the CRM's current state first. Only rejected decisions depend on the queue.

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ownership Sync Review</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1c2430; --muted:#667085; --line:#e3e6eb; --brand:#1f5fbf;
+          --ok:#12805c; --okbg:#e6f5ef; --warn:#a15c00; --warnbg:#fff3dc; --bad:#b42318; --badbg:#fdecea; --chip:#eef1f5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:18px; margin:0; }
+  header .meta { color:var(--muted); font-size:13px; flex:1; min-width:200px; }
+  main { max-width:1180px; margin:0 auto; padding:20px 24px 80px; }
+  button { font:inherit; border-radius:6px; border:1px solid var(--line); background:#fff; padding:7px 14px; cursor:pointer; }
+  button:hover { border-color:#b8c0cc; }
+  button:disabled { opacity:.5; cursor:wait; }
+  button.approve { background:var(--ok); border-color:var(--ok); color:#fff; font-weight:600; }
+  button.reject { color:var(--bad); border-color:#f0c4bf; }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:18px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .tile b { display:block; font-size:24px; }
+  .tile span { color:var(--muted); font-size:12px; }
+  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:16px; flex-wrap:wrap; }
+  .tabs button { border:none; background:none; border-bottom:2px solid transparent; border-radius:0; padding:9px 14px; color:var(--muted); }
+  .tabs button.on { color:var(--brand); border-bottom-color:var(--brand); font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:16px; overflow:hidden; }
+  .card > .head { padding:14px 18px 10px; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+  .card h2 { font-size:16px; margin:0; }
+  .card .sub { color:var(--muted); }
+  .card .summary { padding:0 18px 12px; font-weight:600; }
+  .chip { display:inline-block; background:var(--chip); border-radius:999px; padding:1px 9px; font-size:12px; white-space:nowrap; }
+  .chip.high { background:var(--okbg); color:var(--ok); } .chip.medium { background:var(--warnbg); color:var(--warn); }
+  .chip.low { background:var(--badbg); color:var(--bad); } .chip.yes { background:var(--okbg); color:var(--ok); }
+  .chip.no { color:var(--muted); } .chip.tag { background:#e8effb; color:#1b4a94; }
+  .sop { margin:0 18px 12px; padding:10px 12px; background:var(--warnbg); border-left:4px solid #e0a030; border-radius:4px; }
+  .section { padding:10px 18px; border-top:1px solid var(--line); }
+  .section h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  table { border-collapse:collapse; width:100%; }
+  td, th { text-align:left; padding:4px 10px 4px 0; vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  .diff td.old { color:var(--bad); text-decoration:line-through; text-decoration-color:#e9a8a1; }
+  .diff td.new { color:var(--ok); font-weight:600; }
+  .diff tr.target td { padding-top:8px; font-weight:600; }
+  .evidence { display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:12px; }
+  .box { border:1px solid var(--line); border-radius:8px; padding:10px 12px; background:#fbfcfd; }
+  .box.site { background:#f3f8f4; border-color:#cfe5d6; }
+  .box .role { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); }
+  .box .name { font-weight:600; margin:2px 0 4px; }
+  .box .row { color:#39424e; } .box .row small { color:var(--muted); }
+  .signals { margin-top:8px; display:flex; gap:4px; flex-wrap:wrap; }
+  ul.reasons { margin:0; padding-left:18px; } ul.reasons li { margin-bottom:3px; }
+  .actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .actions input, .actions select { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:6px; }
+  .actions input { flex:1; min-width:200px; }
+  .decided { color:var(--muted); } .error { color:var(--bad); }
+  a { color:var(--brand); text-decoration:none; } a:hover { text-decoration:underline; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1c2430; color:#fff; padding:10px 18px; border-radius:8px; display:none; max-width:80vw; z-index:9; }
+  #toast.bad { background:var(--bad); }
+  .empty { color:var(--muted); padding:30px; text-align:center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ownership Sync Review</h1>
+  <div class="meta" id="meta">Loading…</div>
+  <button class="primary" id="run">Run sync now</button>
+</header>
+<main>
+  <div class="tiles" id="tiles"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="list"></div>
+</main>
+<div id="toast"></div>
+<script>
+let state = null, tab = "pending", names = {};
+const FIELD = { name:"Name", parent_id:"Parent account", status:"Status", note:"Note", care_type:"Care type", phone:"Phone",
+  billing_street:"Billing street", billing_city:"Billing city", billing_state:"Billing state", billing_zip:"Billing zip",
+  chow_current_account:"CHOW current account", duplicate_of_account:"Duplicate of" };
+const ID_FIELDS = ["parent_id", "chow_current_account", "duplicate_of_account"];
+const TABS = [["pending","Pending"],["applied","Applied"],["rejected","Rejected"],["other","Failed / superseded"],["clean","Clean matches"],["history","Ownership history"]];
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
+const money = v => "$" + Number(v || 0).toLocaleString();
+const crmLink = (id, text) => `<a href="${esc(state.crm_browser + id)}" target="_blank" rel="noopener">${esc(text || id)}</a>`;
+
+function toast(message, bad) {
+  const el = document.getElementById("toast");
+  el.textContent = message; el.className = bad ? "bad" : ""; el.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => el.style.display = "none", bad ? 9000 : 3500);
+}
+async function post(path, body) {
+  const response = await fetch(path, { method:"POST", headers:{ "Content-Type":"application/json", "X-Review-App":"1" }, body:JSON.stringify(body || {}) });
+  const data = await response.json();
+  if (data.state) state = data.state;
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+function indexNames() {
+  names = {};
+  for (const c of [...state.proposals, ...state.clean]) {
+    for (const e of [...c.evidence.accounts, ...(c.evidence.near_misses || [])]) {
+      names[e.account.account_id] = e.account.name;
+      if (e.account.parent_id) names[e.account.parent_id] = e.account.parent;
+    }
+    for (const a of c.actions || []) if (a.op === "create" && a.result_id) names[a.result_id] = a.fields.name;
+  }
+}
+function value(field, v) {
+  if (v === "" || v == null) return '<span class="decided">(empty)</span>';
+  if (ID_FIELDS.includes(field)) {
+    if (String(v).startsWith("$")) return "the new account created in this step";
+    return `${esc(names[v] || "account")} <span class="mono">${crmLink(v, v)}</span>`;
+  }
+  return esc(v);
+}
+function diffTable(c) {
+  let rows = "";
+  for (const a of c.actions) {
+    const done = a.done ? ' <span class="chip yes">written</span>' : "";
+    if (a.op === "create") {
+      const id = a.result_id ? ` <span class="mono">${crmLink(a.result_id)}</span>` : "";
+      rows += `<tr class="target"><td colspan="3">CREATE new account${id}${done}</td></tr>`;
+      for (const [k, v] of Object.entries(a.fields)) rows += `<tr><td>${FIELD[k] || k}</td><td></td><td class="new">${value(k, a.sent ? a.sent[k] : v)}</td></tr>`;
+    } else {
+      rows += `<tr class="target"><td colspan="3">UPDATE ${esc(a.account_name)} <span class="mono">${crmLink(a.account_id)}</span>${done}</td></tr>`;
+      for (const [k, v] of Object.entries(a.fields)) rows += `<tr><td>${FIELD[k] || k}</td><td class="old">${value(k, a.before[k])}</td><td class="new">${value(k, a.sent ? a.sent[k] : v)}</td></tr>`;
+    }
+  }
+  return `<table class="diff"><tr><th style="width:170px">Field</th><th>Current in CRM</th><th>After approval</th></tr>${rows}</table>`;
+}
+function signalChips(s) {
+  if (!s || !Object.keys(s).length) return "";
+  const chip = (ok, label) => `<span class="chip ${ok ? "yes" : "no"}">${ok ? "✓" : "✗"} ${label}</span>`;
+  let out = chip(s.address, "address");
+  if ("name_sim" in s) out += `<span class="chip ${s.name_sim >= 0.85 ? "yes" : "no"}">name ${Number(s.name_sim).toFixed(2)}</span>` + chip(s.phone, "phone") + chip(s.admin, "administrator") + chip(s.parent_ok, "parent");
+  return `<div class="signals">${out}</div>`;
+}
+function accountBox(e, role) {
+  const a = e.account;
+  return `<div class="box"><div class="role">CRM · ${esc(role || e.role)}</div>
+    <div class="name">${crmLink(a.account_id, a.name)}</div>
+    <div class="row">${esc(a.billing_street)}<br>${esc(a.billing_city)}, ${esc(a.billing_state)} ${esc(a.billing_zip)}</div>
+    <div class="row"><small>Parent</small> ${esc(a.parent)} · <small>Status</small> ${esc(a.status)}</div>
+    <div class="row"><small>Care</small> ${esc(a.care_type)} · <small>Phone</small> ${esc(a.phone)}</div>
+    <div class="row"><small>Revenue</small> ${money(a.lifetime_revenue)} · <small>Open AR</small> ${money(a.outstanding_ar)}</div>
+    ${a.contacts && a.contacts.length ? `<div class="row"><small>Contacts</small> ${esc(a.contacts.join(", "))}</div>` : ""}
+    ${e.why ? `<div class="row error">Rejected: ${esc(e.why)}</div>` : ""}
+    ${signalChips(e.signals)}</div>`;
+}
+function evidence(c) {
+  const s = c.evidence.site;
+  const site = s ? `<div class="box site"><div class="role">Website</div>
+      <div class="name"><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a></div>
+      <div class="row">${esc(s.street)}<br>${esc(s.city)}, ${esc(s.state)} ${esc(s.zip)}</div>
+      <div class="row"><small>Care</small> ${esc(s.care_offerings.join(", "))}</div>
+      <div class="row"><small>Administrator</small> ${esc(s.administrator)} · <small>Phone</small> ${esc(s.phone)}</div>
+      <div class="row"><small>Found on</small> ${esc((s.found_on || []).join(", "))}</div></div>`
+    : `<div class="box site"><div class="role">Website</div><div class="name">Not listed</div>
+       <div class="row">No community on <a href="${esc(state.site_url)}/communities" target="_blank" rel="noopener">the website</a> matches this account.</div></div>`;
+  return `<div class="evidence">${site}${c.evidence.accounts.map(e => accountBox(e)).join("")}${(c.evidence.near_misses || []).map(e => accountBox(e, "near miss, not matched")).join("")}</div>`;
+}
+function card(c, mode) {
+  const tags = c.tags.map(t => `<span class="chip tag">${esc(t.replace(/_/g, " "))}</span>`).join(" ");
+  let footer = "";
+  if (mode === "pending") {
+    const options = c.evidence.survivor_options;
+    const picker = options ? `<label>Record to keep <select data-survivor="${c.id}">${options.map(id => `<option value="${id}">${esc(names[id] || id)}</option>`).join("")}</select></label>` : "";
+    footer = `<div class="section actions">${picker}<input placeholder="Reviewer note (optional)" data-note="${c.id}">
+      <button class="approve" data-approve="${c.id}">Approve and write to CRM</button><button class="reject" data-reject="${c.id}">Reject</button></div>`;
+  } else if (mode !== "clean") {
+    const calls = (state.audit[c.id] || []).map(a => `<div class="mono">${esc(a.ts)} ${esc(a.method)} ${esc(a.path)} → HTTP ${esc(a.status)}</div>`).join("");
+    footer = `<div class="section decided"><b>${esc(c.status)}</b> ${esc(c.decided_at || "")}${c.decision_note ? " · note: " + esc(c.decision_note) : ""}
+      ${c.error ? `<div class="error">${esc(c.error)}</div>` : ""}${calls}
+      ${c.status === "failed" ? `<div class="actions" style="margin-top:8px"><button class="approve" data-approve="${c.id}">Retry remaining steps</button></div>` : ""}</div>`;
+  }
+  return `<div class="card"><div class="head"><h2>${esc(c.title)}</h2><span class="sub">${esc(c.subtitle)}</span>
+      <span class="chip ${c.confidence}">${esc(c.confidence)} confidence</span> ${tags}</div>
+    <div class="summary">${esc(c.summary)}</div>
+    ${c.evidence.sop ? `<div class="sop"><b>Billing SOP.</b> ${esc(c.evidence.sop)}</div>` : ""}
+    ${c.actions.length ? `<div class="section"><h3>Proposed CRM changes</h3>${diffTable(c)}</div>` : ""}
+    <div class="section"><h3>Evidence</h3>${evidence(c)}</div>
+    <div class="section"><h3>Why</h3><ul class="reasons">${c.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></div>${footer}</div>`;
+}
+function historyTable() {
+  if (!state.history.length) return '<div class="empty">No ownership changes applied yet. Each approved change is recorded here.</div>';
+  const rows = state.history.map(h => `<tr><td>${esc(h.applied_at)}</td><td><b>${esc(h.event)}</b></td>
+    <td>${esc(h.former_name || "")}${h.current_name && h.current_name !== h.former_name ? " → " + esc(h.current_name) : ""}<br><span class="mono">${crmLink(h.account_id)}</span></td>
+    <td>${esc(h.former_parent || "")}${h.current_parent && h.current_parent !== h.former_parent ? " → " + esc(h.current_parent) : ""}</td>
+    <td>${h.related_account_id ? `<span class="mono">${crmLink(h.related_account_id)}</span>` : ""}</td>
+    <td>${esc(h.detail || "")}<br><small class="decided">detected ${esc(h.detected_at)}</small></td></tr>`).join("");
+  return `<div class="card"><div class="section"><table><tr><th>Applied (UTC)</th><th>Event</th><th>Account / name</th><th>Parent</th><th>Related account</th><th>Detail</th></tr>${rows}</table></div></div>`;
+}
+function render() {
+  indexNames();
+  const by = s => state.proposals.filter(p => p.status === s);
+  const groups = { pending:by("pending"), applied:by("applied"), rejected:by("rejected"),
+    other:state.proposals.filter(p => ["failed","superseded"].includes(p.status)), clean:state.clean, history:state.history };
+  const run = state.last_good_run, last = state.last_run;
+  document.getElementById("meta").innerHTML = run
+    ? `${esc(state.operator)} · last good run #${run.id} at ${esc(run.finished_at)} · ${state.run_count} run${state.run_count === 1 ? "" : "s"} total`
+      + (last && last.status === "failed" ? ` · <span class="error">latest run failed: ${esc(last.error)}</span>` : "")
+      + (run.warnings.length ? `<br>${run.warnings.map(esc).join(" · ")}` : "")
+    : "No run yet. Click Run sync now.";
+  const stats = run ? run.stats : {};
+  document.getElementById("tiles").innerHTML = [
+    [run ? run.locations : "-", "website locations"], [run ? run.accounts : "-", "CRM accounts"], [groups.clean.length, "clean matches"],
+    [groups.pending.length, "pending review"], [groups.applied.length, "applied"], [groups.rejected.length, "rejected"],
+    [run ? `${stats.new} / ${stats.already_decided}` : "-", "last run: new / skipped as decided"]]
+    .map(([n, label]) => `<div class="tile"><b>${n}</b><span>${label}</span></div>`).join("");
+  document.getElementById("tabs").innerHTML = TABS.map(([key, label]) =>
+    `<button class="${tab === key ? "on" : ""}" data-tab="${key}">${label} (${groups[key].length})</button>`).join("");
+  const list = document.getElementById("list");
+  if (tab === "history") list.innerHTML = historyTable();
+  else list.innerHTML = groups[tab].map(c => card(c, tab)).join("") || '<div class="empty">Nothing here.</div>';
+}
+async function act(button, path, body, done) {
+  button.disabled = true;
+  try { await post(path, body); toast(done); }
+  catch (error) { toast(error.message, true); }
+  render();
+}
+document.addEventListener("click", event => {
+  const t = event.target;
+  if (t.dataset.tab) { tab = t.dataset.tab; render(); }
+  const id = t.dataset.approve || t.dataset.reject;
+  if (!id) return;
+  const note = document.querySelector(`[data-note="${id}"]`)?.value || "";
+  const survivor = document.querySelector(`[data-survivor="${id}"]`)?.value;
+  if (t.dataset.approve) act(t, `/api/proposals/${id}/approve`, { note, survivor_id:survivor }, "Approved and written to the CRM");
+  else act(t, `/api/proposals/${id}/reject`, { note }, "Rejected. It will not be proposed again.");
+});
+document.getElementById("run").addEventListener("click", async event => {
+  const button = event.target; button.disabled = true; button.textContent = "Running…";
+  try { const data = await post("/api/run"); toast(data.log[data.log.length - 1]); }
+  catch (error) { toast(error.message, true); }
+  button.disabled = false; button.textContent = "Run sync now"; render();
+});
+fetch("/api/state").then(r => r.json()).then(s => { state = s; render(); });
+</script>
+</body>
+</html>
